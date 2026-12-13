@@ -58,19 +58,26 @@ jobs:
             elif git apply --reverse --check "$p" 2>/dev/null; then :
             else echo "cannot apply $(basename "$p")"; exit 1; fi
           done
-          # GN, built from the same revision as tools/build_gn.sh
-          mkdir -p "$ROOT/gn-src" && cd "$ROOT/gn-src"
-          git init -q . && git remote add origin https://gn.googlesource.com/gn
-          git fetch -q --depth 1 origin "$GN_REV" && git checkout -q FETCH_HEAD
-          python build/gen.py --no-last-commit-position
-          printf '#ifndef OUT_LAST_COMMIT_POSITION_H_\n#define OUT_LAST_COMMIT_POSITION_H_\n#define LAST_COMMIT_POSITION_NUM 0\n#define LAST_COMMIT_POSITION "0 (b2afae122eeb)"\n#endif\n' > out/last_commit_position.h
-          ninja -C out gn.exe
+          # GN: Skia's own prebuilt one, else built with clang-cl from the revision tools/build_gn.sh uses
+          GN="$ROOT/third_party/skia/bin/gn.exe"
+          python bin/fetch-gn || true
+          if [ ! -f "$GN" ]; then
+            mkdir -p "$ROOT/gn-src" && cd "$ROOT/gn-src"
+            git init -q . && git remote add origin https://gn.googlesource.com/gn
+            git fetch -q --depth 1 origin "$GN_REV" && git checkout -q FETCH_HEAD
+            CC="C:/Program Files/LLVM/bin/clang-cl.exe" CXX="C:/Program Files/LLVM/bin/clang-cl.exe" LD="C:/Program Files/LLVM/bin/lld-link.exe" \
+              python build/gen.py --no-last-commit-position
+            printf '#ifndef OUT_LAST_COMMIT_POSITION_H_\n#define OUT_LAST_COMMIT_POSITION_H_\n#define LAST_COMMIT_POSITION_NUM 0\n#define LAST_COMMIT_POSITION "0 (b2afae122eeb)"\n#endif\n' > out/last_commit_position.h
+            ninja -C out gn.exe
+            GN="$ROOT/gn-src/out/gn.exe"
+          fi
+          "$GN" --version
           cd "$ROOT/third_party/skia"
           VC="$(cygpath -m "$VCINSTALLDIR")"; VC="${VC%/}"
           mkdir -p out/win-ft-x64
           { echo 'target_cpu = "x64"'; echo 'clang_win = "C:/Program Files/LLVM"'; echo "win_vc = \"$VC\""; cat "$ROOT/windows/skia-args.gn"; } > out/win-ft-x64/args.gn
           cat out/win-ft-x64/args.gn | head -4
-          "$ROOT/gn-src/out/gn.exe" gen out/win-ft-x64
+          "$GN" gen out/win-ft-x64
           ninja -C out/win-ft-x64 skia skparagraph skshaper skunicode_core skunicode_icu
           mkdir -p out/win-x64
           ICU="$(ls out/win-ft-x64/icudtl.dat 2>/dev/null || find third_party/externals/icu -name icudtl.dat | head -1)"
