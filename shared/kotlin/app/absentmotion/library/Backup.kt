@@ -22,7 +22,7 @@ import java.util.zip.ZipOutputStream
 
 object Backup {
     const val EXTENSION = "absbackup"
-    private const val MARKER = "davinmotion-backup.txt"
+    private const val MARKER = "absentmotion-backup.txt" // same marker as AbsentMotion, so its backups restore
     private const val FORMAT = "AbsentMotion backup 1"
     private const val MAX_TEXT = 64 shl 20
     private const val MAX_ENTRIES = 100_000
