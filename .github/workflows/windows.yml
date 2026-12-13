@@ -1,0 +1,109 @@
+name: windows
+
+# Builds the DavinMotion Windows download (one-file setup .exe + .ampack) the way windows/README.md describes.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'site/**', 'docs/**', 'fastlane/**']
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    env:
+      SKIA_COMMIT: 95ee33d7ec7791ab9c071675710a14fe6408ae4f
+      GN_REV: b2afae122eeb6ce09c52d63f67dc53fc517dbdc8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - name: Tools (NASM, Ninja)
+        shell: pwsh
+        run: |
+          choco install nasm ninja -y --no-progress
+          "C:\Program Files\NASM" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "C:\Program Files\LLVM\bin\clang-cl.exe" --version
+
+      - name: Restore Skia
+        id: skia-cache
+        uses: actions/cache@v4
+        with:
+          path: third_party/skia
+          key: skia-win-${{ env.SKIA_COMMIT }}-${{ hashFiles('tools/skia-patches/*.patch', 'windows/skia-args.gn', 'tools/skia_sync.py') }}
+      - name: Build Skia for Windows
+        if: steps.skia-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -e
+          ROOT="$PWD"
+          git init -q third_party/skia
+          git -C third_party/skia remote add origin https://skia.googlesource.com/skia
+          git -C third_party/skia fetch -q --depth 1 origin "$SKIA_COMMIT"
+          git -C third_party/skia checkout -q FETCH_HEAD
+          python tools/skia_sync.py third_party/skia
+          cd third_party/skia
+          for p in "$ROOT"/tools/skia-patches/*.patch; do
+            if git apply --check "$p" 2>/dev/null; then git apply "$p"
+            elif git apply --reverse --check "$p" 2>/dev/null; then :
+            else echo "cannot apply $(basename "$p")"; exit 1; fi
+          done
+          # GN, built from the same revision as tools/build_gn.sh
+          mkdir -p "$ROOT/gn-src" && cd "$ROOT/gn-src"
+          git init -q . && git remote add origin https://gn.googlesource.com/gn
+          git fetch -q --depth 1 origin "$GN_REV" && git checkout -q FETCH_HEAD
+          python build/gen.py --no-last-commit-position
+          printf '#ifndef OUT_LAST_COMMIT_POSITION_H_\n#define OUT_LAST_COMMIT_POSITION_H_\n#define LAST_COMMIT_POSITION_NUM 0\n#define LAST_COMMIT_POSITION "0 (b2afae122eeb)"\n#endif\n' > out/last_commit_position.h
+          ninja -C out gn
+          cd "$ROOT/third_party/skia"
+          VC="$(cygpath -m "$VCINSTALLDIR")"; VC="${VC%/}"
+          mkdir -p out/win-ft-x64
+          { echo 'target_cpu = "x64"'; echo 'clang_win = "C:/Program Files/LLVM"'; echo "win_vc = \"$VC\""; cat "$ROOT/windows/skia-args.gn"; } > out/win-ft-x64/args.gn
+          cat out/win-ft-x64/args.gn | head -4
+          "$ROOT/gn-src/out/gn.exe" gen out/win-ft-x64
+          ninja -C out/win-ft-x64 skia skparagraph skshaper skunicode_core skunicode_icu
+          mkdir -p out/win-x64
+          ICU="$(ls out/win-ft-x64/icudtl.dat 2>/dev/null || find third_party/externals/icu -name icudtl.dat | head -1)"
+          echo "icudtl.dat from $ICU"; cp "$ICU" out/win-x64/icudtl.dat
+          rm -rf out/win-ft-x64/obj
+
+      - name: Restore FFamp libraries
+        id: ffamp-cache
+        uses: actions/cache@v4
+        with:
+          path: ffamp-deps
+          key: ffamp-win-${{ hashFiles('third_party/FFamp/third_party/build_windows.sh') }}
+      - name: Build FFamp libraries
+        if: steps.ffamp-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          # Git's own link.exe must not hide MSVC's linker
+          export PATH="$(dirname "$(cygpath -u "$(which cl)")"):$PATH"
+          JOBS=4 sh third_party/FFamp/third_party/build_windows.sh "$PWD/ffamp-deps" "$RUNNER_TEMP/ffamp-work"
+
+      - name: Build the app and the setup
+        shell: pwsh
+        working-directory: pc
+        run: |
+          $env:SKIA_DIR = (Resolve-Path ..\third_party\skia).Path
+          $env:FFAMP_DEPS = (Resolve-Path ..\ffamp-deps).Path
+          .\gradlew.bat packageAmpack --no-daemon --stacktrace
+          Get-ChildItem build\compose\binaries\main\ampack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DavinMotion-Windows-setup
+          path: pc/build/compose/binaries/main/ampack/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DavinMotion-Windows-ampack
+          path: pc/build/compose/binaries/main/ampack/*.ampack

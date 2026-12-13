@@ -22,6 +22,9 @@ on:
       - main
     tags:
       - 'v*'
+    paths-ignore:
+      - '.github/workflows/windows.yml'
+      - 'windows/**'
 
 jobs:
   foss-apk:
