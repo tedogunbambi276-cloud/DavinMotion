@@ -64,7 +64,7 @@ jobs:
           git fetch -q --depth 1 origin "$GN_REV" && git checkout -q FETCH_HEAD
           python build/gen.py --no-last-commit-position
           printf '#ifndef OUT_LAST_COMMIT_POSITION_H_\n#define OUT_LAST_COMMIT_POSITION_H_\n#define LAST_COMMIT_POSITION_NUM 0\n#define LAST_COMMIT_POSITION "0 (b2afae122eeb)"\n#endif\n' > out/last_commit_position.h
-          ninja -C out gn
+          ninja -C out gn.exe
           cd "$ROOT/third_party/skia"
           VC="$(cygpath -m "$VCINSTALLDIR")"; VC="${VC%/}"
           mkdir -p out/win-ft-x64
